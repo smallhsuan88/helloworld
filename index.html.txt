@@ -1,0 +1,430 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Generative Coconut Tree</title>
+    <style>
+        body { margin: 0; padding: 0; overflow: hidden; background-color: #d4eaf7; } /* 柔和的海邊天空藍 */
+        canvas { display: block; }
+    </style>
+    <!-- 引入 p5.js -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/p5.js/1.9.0/p5.min.js"></script>
+</head>
+<body>
+    <script>
+        // 全域變數：掉落的椰子
+        let globalFallingCoconuts = [];
+
+        // ---------------------------------------------------------
+        // 類別：掉落的椰子 (Falling Coconut Particle)
+        // ---------------------------------------------------------
+        class FallingCoconut {
+            constructor(x, y, size, img) {
+                this.x = x;
+                this.y = y;
+                this.vx = random(-2, 2); // 水平拋射速度
+                this.vy = 0;             // 初始垂直速度
+                this.size = size;
+                this.img = img;
+                this.bounceCount = 0;
+                this.maxBounces = 2;
+                this.life = 255;         // 透明度/生命值
+                this.isDead = false;
+            }
+
+            update() {
+                this.x += this.vx;
+                this.y += this.vy;
+                this.vy += 0.4; // 重力加速度
+
+                // 地面碰撞檢測
+                if (this.y + this.size / 2 > height - 30) {
+                    this.y = height - 30 - this.size / 2;
+                    this.vy *= -0.5; // 反彈並損失能量
+                    this.vx *= 0.6;  // 摩擦力
+                    this.bounceCount++;
+                }
+
+                // 停止反彈後開始消失
+                if (this.bounceCount >= this.maxBounces) {
+                    this.life -= 2;
+                    this.vx *= 0.1; // 幾乎停止滾動
+                }
+
+                if (this.life <= 0 || this.x < -50 || this.x > width + 50) {
+                    this.isDead = true;
+                }
+            }
+
+            draw() {
+                push();
+                translate(this.x, this.y);
+                rotate(frameCount * 0.1 * this.vx); // 根據速度滾動
+                tint(255, this.life);
+                imageMode(CENTER);
+                image(this.img, 0, 0, this.size, this.size);
+                pop();
+            }
+        }
+
+        // ---------------------------------------------------------
+        // 靜態工廠：產生樹葉與椰子的圖案 (SpriteFactory)
+        // ---------------------------------------------------------
+        class SpriteFactory {
+            static palmLeaves = [];
+            static coconutClusterImg = null;
+            static singleCoconutImg = null;
+
+            static initialize() {
+                this.palmLeaves = [];
+                
+                // 1. 建立多種型態的椰子樹葉 (羽狀複葉)
+                // 我們建立長的畫布，讓葉子可以自然下垂
+                let leafVariations = 5;
+                for (let i = 0; i < leafVariations; i++) {
+                    let w = 200; // 葉子長度
+                    let h = 100; // 葉子彎曲的幅度空間
+                    let pg = createGraphics(w, h);
+                    
+                    // 繪製設定
+                    pg.noFill();
+                    pg.strokeWeight(2);
+                    
+                    // 葉脈顏色 (深綠偏褐)
+                    let veinColor = color(50 + random(20), 80 + random(20), 30);
+                    // 葉片顏色 (鮮綠到深綠)
+                    let leafColor = color(34 + random(20), 139 + random(30), 34);
+
+                    // 畫主葉脈 (弧線) - 從左上(0,0)開始，向右下彎曲
+                    // 使用 Bezier 曲線模擬重力下垂
+                    let startX = 0, startY = 10;
+                    let endX = w, endY = h - 10;
+                    let cp1x = w * 0.4, cp1y = 0;
+                    let cp2x = w * 0.7, cp2y = h * 0.2;
+
+                    pg.stroke(veinColor);
+                    pg.strokeWeight(3);
+                    pg.noFill();
+                    pg.bezier(startX, startY, cp1x, cp1y, cp2x, cp2y, endX, endY);
+
+                    // 畫羽狀小葉片 (Leaflets)
+                    pg.stroke(leafColor);
+                    pg.strokeWeight(1.5);
+                    
+                    let steps = 40; // 小葉片數量
+                    for (let t = 0; t <= 1; t += 1/steps) {
+                        // 取得主葉脈上的點
+                        let px = bezierPoint(startX, cp1x, cp2x, endX, t);
+                        let py = bezierPoint(startY, cp1y, cp2y, endY, t);
+                        
+                        // 計算該點的切線角度，讓小葉片順著生長
+                        let tx = bezierTangent(startX, cp1x, cp2x, endX, t);
+                        let ty = bezierTangent(startY, cp1y, cp2y, endY, t);
+                        let angle = atan2(ty, tx);
+
+                        // 小葉片長度 (中間長，兩端短)
+                        let leafLen = sin(t * PI) * 35; 
+
+                        // 畫兩側的小葉片，稍微帶點隨機彎曲
+                        pg.push();
+                        pg.translate(px, py);
+                        pg.rotate(angle);
+                        
+                        // 上側小葉
+                        pg.line(0, 0, leafLen * 0.8, -leafLen);
+                        // 下側小葉
+                        pg.line(0, 0, leafLen * 0.8, leafLen);
+                        
+                        pg.pop();
+                    }
+
+                    this.palmLeaves.push(pg);
+                }
+
+                // 2. 建立椰子串 (Coconut Cluster) - 掛在樹上
+                let cSize = 60;
+                this.coconutClusterImg = createGraphics(cSize, cSize);
+                let ctx = this.coconutClusterImg;
+                ctx.noStroke();
+                
+                // 畫三顆聚在一起的椰子
+                let cocoColors = [
+                    color(101, 67, 33), // 深褐
+                    color(139, 69, 19), // 巧克力色
+                    color(160, 82, 45)  // 赭色
+                ];
+
+                ctx.translate(cSize/2, cSize/2);
+                
+                // 椰子 1
+                ctx.fill(cocoColors[0]);
+                ctx.ellipse(-10, 5, 25, 28);
+                // 椰子 2
+                ctx.fill(cocoColors[1]);
+                ctx.ellipse(10, 5, 24, 27);
+                // 椰子 3 (最前面)
+                ctx.fill(cocoColors[2]);
+                ctx.ellipse(0, -8, 26, 30);
+                
+                // 加點陰影高光
+                ctx.fill(255, 30);
+                ctx.ellipse(-5, -12, 10, 10);
+
+
+                // 3. 建立單顆椰子 (Single Coconut) - 用於掉落
+                let sSize = 40;
+                this.singleCoconutImg = createGraphics(sSize, sSize);
+                let sCtx = this.singleCoconutImg;
+                sCtx.noStroke();
+                sCtx.translate(sSize/2, sSize/2);
+                sCtx.fill(139, 69, 19);
+                sCtx.ellipse(0, 0, 30, 34); // 略呈橢圓
+                // 椰子上的三個孔
+                sCtx.fill(50);
+                sCtx.ellipse(-5, -5, 3, 3);
+                sCtx.ellipse(5, -5, 3, 3);
+                sCtx.ellipse(0, 5, 3, 3);
+            }
+        }
+
+        // ---------------------------------------------------------
+        // 類別：椰子樹 (Coconut Tree)
+        // ---------------------------------------------------------
+        class CoconutTree {
+            constructor(x, y) {
+                this.x = x;
+                this.y = y;
+                this.height = random(300, 450); // 樹高
+                this.curve = random(-30, 30);   // 樹幹整體彎曲度
+                this.segments = 12;             // 樹幹分段數
+                
+                this.leaves = [];
+                this.coconuts = [];
+                
+                this.generateStructure();
+            }
+
+            generateStructure() {
+                // 1. 生成樹葉 (Crown)
+                // 椰子樹葉是從頂端中心向四面八方長出
+                let numLeaves = 18; 
+                for (let i = 0; i < numLeaves; i++) {
+                    // 角度分佈於 0 ~ 2 PI，但偏重於兩側和下方，上方較少
+                    // 這裡使用均勻分佈加上隨機擾動
+                    let angle = map(i, 0, numLeaves, -PI/6, TWO_PI - PI/6) + random(-0.2, 0.2);
+                    
+                    // 隨機選取一種葉子圖案
+                    let spriteIdx = floor(random(SpriteFactory.palmLeaves.length));
+                    
+                    this.leaves.push({
+                        angle: angle,
+                        sprite: SpriteFactory.palmLeaves[spriteIdx],
+                        scale: random(0.8, 1.2),
+                        swayOffset: random(100) // 風吹搖擺的相位差
+                    });
+                }
+
+                // 2. 生成樹上的椰子 (Clusters)
+                // 通常長在葉子下方
+                let numClusters = floor(random(3, 6));
+                for (let i = 0; i < numClusters; i++) {
+                    let angle = random(TWO_PI);
+                    this.coconuts.push({
+                        angle: angle,
+                        dist: random(10, 20), // 離中心的距離
+                        scale: random(0.6, 0.9),
+                        isFalling: false,
+                        matureTimer: random(0, 1000) // 用於觸發掉落
+                    });
+                }
+            }
+
+            draw() {
+                // 1. 繪製樹幹 (Trunk)
+                // 使用 Quad Strip 模擬有節理的彎曲樹幹
+                push();
+                translate(this.x, this.y);
+                
+                let trunkColor = color(100, 90, 80); // 灰褐色
+                let segmentHeight = this.height / this.segments;
+                
+                // 計算樹幹曲線的控制點 (簡單的二次曲線偏移)
+                let topX = this.curve;
+                
+                stroke(60, 50, 40);
+                strokeWeight(1);
+                
+                for (let i = 0; i < this.segments; i++) {
+                    let t1 = i / this.segments;      // 目前進度 (0 -> 1)
+                    let t2 = (i + 1) / this.segments; // 下一段進度
+
+                    // 計算寬度 (底部粗，頂部細)
+                    let w1 = map(t1, 0, 1, 30, 10);
+                    let w2 = map(t2, 0, 1, 30, 10);
+
+                    // 計算 X 偏移 (使用 sin 或 power 函數模擬自然彎曲)
+                    let xOff1 = sin(t1 * PI * 0.5) * topX;
+                    let xOff2 = sin(t2 * PI * 0.5) * topX;
+
+                    let y1 = -t1 * this.height;
+                    let y2 = -t2 * this.height;
+
+                    // 繪製樹節 (梯形)
+                    fill(trunkColor);
+                    // 添加樹幹紋理感：偶爾改變顏色亮度
+                    if (i % 2 === 0) fill(90, 80, 70);
+                    else fill(100, 90, 80);
+
+                    beginShape();
+                    vertex(xOff1 - w1/2, y1);
+                    vertex(xOff1 + w1/2, y1);
+                    vertex(xOff2 + w2/2, y2);
+                    vertex(xOff2 - w2/2, y2);
+                    endShape(CLOSE);
+                    
+                    // 畫樹節橫紋
+                    noFill();
+                    stroke(50, 40, 30, 100);
+                    line(xOff1 - w1/2, y1, xOff1 + w1/2, y1);
+                    noStroke();
+                }
+
+                // 2. 移動到樹頂準備畫葉子
+                let tipX = sin(1 * PI * 0.5) * topX;
+                let tipY = -this.height;
+                translate(tipX, tipY);
+
+                // 3. 繪製樹上的椰子 (先畫椰子，再畫葉子蓋住一點)
+                this.drawCoconutsOnTree();
+
+                // 4. 繪製葉子 (Crown)
+                this.drawLeaves();
+
+                pop();
+            }
+
+            drawLeaves() {
+                // 風吹效果
+                let wind = sin(frameCount * 0.01) * 0.1;
+
+                // 排序葉子：根據角度，讓「後面」的葉子先畫，「前面」的葉子後畫
+                // 這裡簡單處理：先畫上半圓(背後)，再畫下半圓(前面)
+                // 其實直接畫也可以，因為葉子是細長的，重疊影響還好。
+                
+                for (let leaf of this.leaves) {
+                    push();
+                    // 旋轉到葉子生長角度
+                    rotate(leaf.angle);
+                    
+                    // 加上風吹搖擺
+                    let sway = sin(frameCount * 0.02 + leaf.swayOffset) * 0.05 + wind;
+                    rotate(sway);
+
+                    // 因為我們的葉子圖片是橫向的，且起點在左上，
+                    // 我們需要調整圖片位置，讓葉柄對準 (0,0)
+                    // 圖片內容是向右下彎曲的
+                    // 旋轉微調，讓葉子看起來是從中心射出
+                    
+                    // 葉子基礎旋轉：預設圖片是向右彎，所以不需要額外旋轉，只需對齊
+                    scale(leaf.scale);
+                    image(leaf.sprite, 0, -10); // 微調 Y 讓葉柄接合更自然
+                    pop();
+                }
+            }
+
+            drawCoconutsOnTree() {
+                for (let coco of this.coconuts) {
+                    // 檢查是否掉落
+                    if (!coco.isFalling) {
+                        // 隨機掉落邏輯
+                        if (random(1000) < 0.5) { // 極小機率
+                             this.dropCoconut(coco);
+                             coco.isFalling = true; // 標記為已掉落，不再繪製
+                             continue;
+                        }
+
+                        push();
+                        rotate(coco.angle);
+                        translate(coco.dist, 0);
+                        // 讓椰子垂下來一點
+                        rotate(PI/2); 
+                        imageMode(CENTER);
+                        image(SpriteFactory.coconutClusterImg, 0, 0, 40 * coco.scale, 40 * coco.scale);
+                        pop();
+                    }
+                }
+            }
+
+            dropCoconut(cocoData) {
+                // 計算絕對座標 (樹頂座標 + 偏移)
+                // 這裡需要重新計算一下樹頂的世界座標，略微麻煩，
+                // 我們可以用近似值：樹底 + 樹高 + 偏移
+                
+                // 為了精確，我們利用矩陣轉換或簡單估算
+                // 樹頂大約在 (this.x + this.curve, this.y - this.height)
+                let dropX = this.x + this.curve + random(-20, 20);
+                let dropY = this.y - this.height + 20;
+
+                globalFallingCoconuts.push(new FallingCoconut(
+                    dropX, 
+                    dropY, 
+                    30, 
+                    SpriteFactory.singleCoconutImg
+                ));
+            }
+        }
+
+        // ---------------------------------------------------------
+        // 主程式 (Main)
+        // ---------------------------------------------------------
+        let tree;
+
+        function setup() {
+            createCanvas(windowWidth, windowHeight);
+            
+            // 必須先初始化工廠
+            SpriteFactory.initialize();
+            
+            // 建立一棵椰子樹在畫面中央
+            tree = new CoconutTree(width / 2, height);
+        }
+
+        function draw() {
+            background(212, 234, 247); // 天空
+            
+            // 地板 (沙灘)
+            noStroke();
+            fill(240, 230, 140);
+            rect(0, height - 30, width, 30);
+            
+            // 畫樹
+            tree.draw();
+
+            // 畫掉落的椰子
+            for (let i = globalFallingCoconuts.length - 1; i >= 0; i--) {
+                let c = globalFallingCoconuts[i];
+                c.update();
+                c.draw();
+                if (c.isDead) {
+                    globalFallingCoconuts.splice(i, 1);
+                }
+            }
+        }
+
+        function mousePressed() {
+            // 點擊重生
+            tree = new CoconutTree(width / 2, height);
+            globalFallingCoconuts = [];
+        }
+
+        function windowResized() {
+            if (windowWidth > 0 && windowHeight > 0) {
+                resizeCanvas(windowWidth, windowHeight);
+                tree = new CoconutTree(width / 2, height);
+                globalFallingCoconuts = [];
+            }
+        }
+    </script>
+</body>
+</html>
